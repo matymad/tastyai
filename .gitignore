@@ -1,3 +1,7 @@
 .env
 .env.*
 *.env
+.venv/
+data/
+*.sqlite
+__pycache__/

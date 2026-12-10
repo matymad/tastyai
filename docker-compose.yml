@@ -8,3 +8,4 @@ services:
       - .:/home/pn/app
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    user: root
