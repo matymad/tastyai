@@ -1,6 +1,8 @@
 # Where things stand
 
-Use this when the user asks where things stand or what to do next. Look before you answer:
+Use this when the user asks where things stand or what to do next. Look before you answer.
+
+Run every command below from the repository root as `docker compose run --rm tastyai openspec <args>`. The examples show only the `openspec` arguments.
 
 - `openspec list --json` lists the changes in progress.
 - `openspec status --change "<name>" --json` shows which parts of a change's plan exist and what comes next. `openspec status --all --json` does this for every change.

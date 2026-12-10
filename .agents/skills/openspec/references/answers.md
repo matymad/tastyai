@@ -9,6 +9,10 @@ Use this when the user asks how OpenSpec works or how to set it up. Check an ans
 - `openspec/changes/archive/`: finished changes.
 - `openspec/config.yaml`: the project's schema, `context` lines every agent reads, and per-artifact `rules`.
 
+## Running the CLI
+
+This repo has no `openspec` binary on the host. From the repository root, run every OpenSpec command as `docker compose run --rm tastyai openspec <args>`. Examples below show only the `openspec` arguments. Prefix each one with `docker compose run --rm tastyai`.
+
 ## Checking things
 
 - What is in progress: `openspec list`. The specs: `openspec list --specs`.

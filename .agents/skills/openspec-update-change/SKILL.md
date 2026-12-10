@@ -1,7 +1,7 @@
 ---
 name: openspec-update-change
 description: Update an OpenSpec change by revising its existing planning artifacts and keeping them coherent with one another. Use when the user wants to revise a change's plan, fold new decisions into it, or reconcile its artifacts after an edit. Also use when the user says "openspec update change" or "opsx update". If the user means the openspec update CLI command, which refreshes generated files, run that command instead. Never edits code.
-allowed-tools: Bash(openspec:*)
+allowed-tools: Bash(docker compose run --rm tastyai openspec:*)
 license: MIT
 compatibility: Requires openspec CLI.
 metadata:
@@ -10,6 +10,8 @@ metadata:
 ---
 
 Revise a change's existing planning artifacts and keep them coherent. Never edit code.
+
+**Running the CLI:** This repo has no `openspec` binary on the host. From the repository root, run every OpenSpec command as `docker compose run --rm tastyai openspec <args>`. Examples below show only the `openspec` arguments. Prefix each one with `docker compose run --rm tastyai`.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store <id>` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `lifecycle actions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store <id>` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
