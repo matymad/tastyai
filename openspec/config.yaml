@@ -1,32 +1,17 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Project purpose:
+# - An orchestrator that handles recipe finding to an agentic search sub-agent, which queries Pinecone through a local MCP server
+# - It shows a recipe card translated into the user's language, including an AI-generated image (google/gemini-3.1-flash-lite-image)
+# - It remembers users across sessions locally
+# - Everything is traced and evaluated in Langfuse, running locally in Docker
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+# Project stack:
+# - Python 3.15 managed by uv with LangGraph and LangChain. Same framework used by other projects in the course
+# - LLMs for image and text generation: all provided by OpenRouter
+# - Vector Database: Pinecone starter tier will be used for recipe storage and retrieval using the integrated embedding model llama-text-embed-v2
+# - MCP: to empower LLMs to access the recipe database, a MPC local server will be used using FastMCP
+# - Memory: Locally stored using AsyncSqliteSaver and AsyncSqliteStore. Both used by LangGraph
+# - Observability: Langfuse hosted in the cloud (https://us.cloud.langfuse.com)
+# - Testing: pytest for tests
+# - Other tools: Streamlit for the UI, pandas for data cleanup and lingua-language-detector for language detection
