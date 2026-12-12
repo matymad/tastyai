@@ -1,0 +1,30 @@
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+MODEL_REGISTRY: dict[str, dict[str, str | float]] = {
+    "orchestrator": {"model_id": "openai/gpt-4o-mini", "temperature": 0.3},
+    "search": {"model_id": "google/gemini-2.5-flash-lite", "temperature": 0.0},
+    "judge": {"model_id": "google/gemini-3.1-flash-lite", "temperature": 0.0},
+    "image": {"model_id": "google/gemini-3.1-flash-lite-image"},
+}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    openrouter_api_key: SecretStr
+    langfuse_public_key: SecretStr
+    langfuse_secret_key: SecretStr
+    langfuse_base_url: str
+
+
+def load_settings() -> Settings:
+    return Settings()
