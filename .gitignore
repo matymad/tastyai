@@ -1,7 +1,10 @@
 .env
 .env.*
+!.env.example
 *.env
 .venv/
-data/
+data/**
+!data/**/
+!data/**/.gitkeep
 *.sqlite
 __pycache__/
