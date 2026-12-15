@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL_ENRICHMENT = "google/gemini-2.5-flash-lite"
+DEFAULT_PINECONE_INDEX = "tastyai-recipes"
 
 MODEL_REGISTRY: dict[str, dict[str, str | float]] = {
     "orchestrator": {"model_id": "openai/gpt-4o-mini", "temperature": 0.3},
@@ -31,6 +32,18 @@ class Settings(BaseSettings):
         validation_alias="MODEL_ENRICHMENT",
     )
     enrichment_tracing: bool = False
+    pinecone_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias="PINECONE_API_KEY",
+    )
+    pinecone_index: str = Field(
+        default=DEFAULT_PINECONE_INDEX,
+        validation_alias="PINECONE_INDEX",
+    )
+    pinecone_host: str | None = Field(
+        default=None,
+        validation_alias="PINECONE_HOST",
+    )
 
     @field_validator("enrichment_model", mode="before")
     @classmethod
@@ -38,6 +51,20 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip():
             return value
         return DEFAULT_MODEL_ENRICHMENT
+
+    @field_validator("pinecone_api_key", "pinecone_host", mode="before")
+    @classmethod
+    def _blank_optional_secret(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @field_validator("pinecone_index", mode="before")
+    @classmethod
+    def _blank_pinecone_index(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return DEFAULT_PINECONE_INDEX
 
 
 def load_settings() -> Settings:
