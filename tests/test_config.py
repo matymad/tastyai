@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from tastyai.config import (
     DEFAULT_MODEL_ENRICHMENT,
+    DEFAULT_MODEL_SEARCH,
     MODEL_REGISTRY,
     Settings,
 )
@@ -100,6 +101,27 @@ def test_enrichment_settings_default_and_model_override(tmp_path, monkeypatch) -
     monkeypatch.setenv("MODEL_ENRICHMENT", "google/gemini-2.0-flash-001")
     overridden = Settings(_env_file=env_file)
     assert overridden.enrichment_model == "google/gemini-2.0-flash-001"
+
+
+def test_search_model_defaults_and_override(tmp_path, monkeypatch) -> None:
+    for key in (*ENV_KEYS, "MODEL_SEARCH"):
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in TEST_VALUES.items()) + "\n",
+        encoding="utf-8",
+    )
+    assert Settings(_env_file=env_file).search_model == DEFAULT_MODEL_SEARCH
+
+    blank = tmp_path / "blank.env"
+    blank.write_text(
+        env_file.read_text(encoding="utf-8") + "MODEL_SEARCH=\n",
+        encoding="utf-8",
+    )
+    assert Settings(_env_file=blank).search_model == DEFAULT_MODEL_SEARCH
+
+    monkeypatch.setenv("MODEL_SEARCH", "google/gemini-2.5-flash")
+    assert Settings(_env_file=env_file).search_model == "google/gemini-2.5-flash"
 
 
 def test_model_registry_roles() -> None:

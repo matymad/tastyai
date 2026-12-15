@@ -6,7 +6,7 @@ from tests.support import ENV_KEYS, TEST_VALUES
 
 @pytest.fixture
 def settings(tmp_path, monkeypatch):
-    for key in ENV_KEYS:
+    for key in (*ENV_KEYS, "MODEL_SEARCH"):
         monkeypatch.delenv(key, raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text(

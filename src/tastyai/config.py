@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL_ENRICHMENT = "google/gemini-2.5-flash-lite"
+DEFAULT_MODEL_SEARCH = "google/gemini-2.5-flash-lite"
 DEFAULT_PINECONE_INDEX = "tastyai-recipes"
 DEFAULT_MCP_SERVER_URL = "http://127.0.0.1:8001/mcp"
 DEFAULT_MCP_HOST = "127.0.0.1"
@@ -12,7 +13,7 @@ DEFAULT_MCP_PORT = 8001
 
 MODEL_REGISTRY: dict[str, dict[str, str | float]] = {
     "orchestrator": {"model_id": "openai/gpt-4o-mini", "temperature": 0.3},
-    "search": {"model_id": "google/gemini-2.5-flash-lite", "temperature": 0.0},
+    "search": {"model_id": DEFAULT_MODEL_SEARCH, "temperature": 0.0},
     "judge": {"model_id": "google/gemini-3.1-flash-lite", "temperature": 0.0},
     "image": {"model_id": "google/gemini-3.1-flash-lite-image"},
 }
@@ -35,6 +36,10 @@ class Settings(BaseSettings):
         validation_alias="MODEL_ENRICHMENT",
     )
     enrichment_tracing: bool = False
+    search_model: str = Field(
+        default=DEFAULT_MODEL_SEARCH,
+        validation_alias="MODEL_SEARCH",
+    )
     pinecone_api_key: SecretStr | None = Field(
         default=None,
         validation_alias="PINECONE_API_KEY",
@@ -66,6 +71,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip():
             return value
         return DEFAULT_MODEL_ENRICHMENT
+
+    @field_validator("search_model", mode="before")
+    @classmethod
+    def _blank_search_model(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return DEFAULT_MODEL_SEARCH
 
     @field_validator("pinecone_api_key", "pinecone_host", mode="before")
     @classmethod

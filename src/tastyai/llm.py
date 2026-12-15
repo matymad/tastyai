@@ -99,11 +99,17 @@ def get_chat_model(
             f"Role {role!r} is a registry entry only and has no chat model"
         )
 
+    model_id = str(registration["model_id"])
+    temperature = float(registration["temperature"])
+    if role == "search":
+        model_id = settings.search_model
+        temperature = 0.0
+
     tracing = Tracing(settings)
     metadata = tracing.metadata_for_call(user_id=user_id, tags=tags)
     model = OpenRouterChatModel(
-        model=str(registration["model_id"]),
-        temperature=float(registration["temperature"]),
+        model=model_id,
+        temperature=temperature,
         api_key=settings.openrouter_api_key,
         base_url=OPENROUTER_BASE_URL,
         callbacks=[tracing.handler],
