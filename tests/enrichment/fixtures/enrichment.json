@@ -1,0 +1,18 @@
+{
+  "is_valid_recipe": true,
+  "clean_title": "Tomato Soup",
+  "description": "A simple tomato soup.",
+  "cuisine": "american",
+  "meal_types": ["dinner"],
+  "diet_tags": ["vegetarian"],
+  "prep_time_minutes": 10,
+  "cook_time_minutes": 20,
+  "total_time_minutes": 30,
+  "servings": 4,
+  "difficulty": "easy",
+  "calories_kcal": 192,
+  "protein_g": 10,
+  "carbs_g": 20,
+  "fat_g": 8,
+  "confidence": 0.8
+}

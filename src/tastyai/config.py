@@ -1,9 +1,10 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MODEL_ENRICHMENT = "google/gemini-2.5-flash-lite"
 
 MODEL_REGISTRY: dict[str, dict[str, str | float]] = {
     "orchestrator": {"model_id": "openai/gpt-4o-mini", "temperature": 0.3},
@@ -18,12 +19,25 @@ class Settings(BaseSettings):
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     openrouter_api_key: SecretStr
     langfuse_public_key: SecretStr
     langfuse_secret_key: SecretStr
     langfuse_base_url: str
+    enrichment_model: str = Field(
+        default=DEFAULT_MODEL_ENRICHMENT,
+        validation_alias="MODEL_ENRICHMENT",
+    )
+    enrichment_tracing: bool = False
+
+    @field_validator("enrichment_model", mode="before")
+    @classmethod
+    def _blank_enrichment_model(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip():
+            return value
+        return DEFAULT_MODEL_ENRICHMENT
 
 
 def load_settings() -> Settings:

@@ -4,7 +4,11 @@ from io import StringIO
 import pytest
 from pydantic import ValidationError
 
-from tastyai.config import MODEL_REGISTRY, Settings
+from tastyai.config import (
+    DEFAULT_MODEL_ENRICHMENT,
+    MODEL_REGISTRY,
+    Settings,
+)
 from tests.support import ENV_KEYS, TEST_VALUES
 
 
@@ -71,6 +75,31 @@ def test_settings_mask_api_keys(settings: Settings) -> None:
     ):
         if TEST_VALUES[key] in rendered:
             raise AssertionError(f"{key} was visible in the settings output")
+
+
+def test_enrichment_settings_default_and_model_override(tmp_path, monkeypatch) -> None:
+    for key in (*ENV_KEYS, "MODEL_ENRICHMENT", "ENRICHMENT_TRACING"):
+        monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(f"{key}={value}" for key, value in TEST_VALUES.items()) + "\n",
+        encoding="utf-8",
+    )
+    defaults = Settings(_env_file=env_file)
+    assert defaults.enrichment_model == "google/gemini-2.5-flash-lite"
+    assert defaults.enrichment_model == DEFAULT_MODEL_ENRICHMENT
+    assert defaults.enrichment_tracing is False
+
+    blank = tmp_path / "blank.env"
+    blank.write_text(
+        env_file.read_text(encoding="utf-8") + "MODEL_ENRICHMENT=\n",
+        encoding="utf-8",
+    )
+    assert Settings(_env_file=blank).enrichment_model == DEFAULT_MODEL_ENRICHMENT
+
+    monkeypatch.setenv("MODEL_ENRICHMENT", "google/gemini-2.0-flash-001")
+    overridden = Settings(_env_file=env_file)
+    assert overridden.enrichment_model == "google/gemini-2.0-flash-001"
 
 
 def test_model_registry_roles() -> None:
