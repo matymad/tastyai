@@ -26,13 +26,17 @@ def build_system_prompt(state: dict[str, Any]) -> str:
                 "When the user compares options already in state, "
                 "call compare_recipes and do not call find_recipes."
             ),
+            (
+                "When the user selects one of the current candidates, "
+                "call present_recipe with that recipe_id. "
+                "Do not call find_recipes for that selection."
+            ),
             "Keep 2 or 3 options on a find.",
             (
                 "If the message is off-topic, redirect them to recipe help. "
                 "Do not call find_recipes for that message. "
                 "Do not invent catalog results."
             ),
-            "recipe_card is unused.",
             "",
             f"Active constraints: {constraints.model_dump_json()}",
             _candidate_lines(candidates),

@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from tastyai.agents.orchestrator.graph import (
     ORCHESTRATOR_TAG,
@@ -12,8 +12,11 @@ from tastyai.agents.orchestrator.graph import (
     memory_writer,
     run_orchestrator,
 )
+from tastyai.agents.orchestrator.state import RecipeCandidate
 from tastyai.agents.search.result import SearchCandidate, SearchResult
 from tastyai.llm import get_chat_model
+from tastyai.presentation import Presentation
+from tastyai.presentation.card import RecipeCard
 
 
 class _ScriptedChatModel(GenericFakeChatModel):
@@ -143,6 +146,55 @@ def test_find_tool_writes_candidates() -> None:
     assert state["active_constraints"]["cuisine"] == "Italian"
 
 
+def test_selection_writes_the_card_and_does_not_search() -> None:
+    calls: list[str] = []
+    model = _ScriptedChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "present_recipe",
+                            "args": {"recipe_id": "r-1"},
+                            "id": "call-present",
+                            "type": "tool_call",
+                        }
+                    ],
+                ),
+                AIMessage(content="Aquí está la pasta."),
+            ]
+        )
+    )
+    graph = build_graph(
+        model=model,
+        search=_reject_search(calls),
+        read_recipe=lambda _recipe_id: {},
+        present=_present,
+        detect=lambda _text: "Spanish",
+    )
+    state = graph.invoke(
+        {
+            "messages": [HumanMessage(content="Quiero la primera")],
+            "user_id": "user-1",
+            "language": "Spanish",
+            "candidates": [
+                RecipeCandidate(
+                    recipe_id="r-1",
+                    title="Pasta",
+                    key_facts="Italian",
+                ).model_dump()
+            ],
+        },
+        invoke_config("session-select", "user-1"),
+    )
+    assert calls == []
+    assert state["selected_recipe_id"] == "r-1"
+    assert state["recipe_card"]["image_path"] == "data/images/r-1.png"
+    assert state["recipe_card"]["card"]["title"] == "Pasta española"
+    assert "Pasta española" in state["recipe_card"]["markdown"]
+
+
 def test_orchestrator_package_does_not_import_pinecone_or_the_index() -> None:
     from tastyai.agents import orchestrator
 
@@ -182,6 +234,21 @@ def _run(message: str, model, search=None, read_recipe=None):
         session_id="session-1",
         user_id="user-1",
         graph=graph,
+    )
+
+
+def _present(recipe_id: str, *, language: str) -> Presentation:
+    assert language == "Spanish"
+    card = RecipeCard(
+        recipe_id=recipe_id,
+        title="Pasta española",
+        ingredients=["tomate"],
+        steps=["Cocina"],
+    )
+    return Presentation(
+        card=card,
+        markdown="# Pasta española\n",
+        image_path=f"data/images/{recipe_id}.png",
     )
 
 

@@ -1,6 +1,7 @@
 """LangGraph orchestrator: load context, tool loop, memory-writer stub."""
 
 import json
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from langchain_core.messages import (
@@ -21,6 +22,7 @@ from tastyai.agents.orchestrator.state import ActiveConstraints, RecipeCandidate
 from tastyai.agents.orchestrator.tools import (
     COMPARE_TOOL,
     FIND_TOOL,
+    PRESENT_TOOL,
     RecipeReader,
     SearchRunner,
     apply_find,
@@ -30,13 +32,14 @@ from tastyai.agents.orchestrator.tools import (
     default_read_recipe,
     default_search,
     find_recipes,
+    present_recipe_tool,
 )
 from tastyai.config import Settings, load_settings
 from tastyai.llm import get_chat_model
 
 ORCHESTRATOR_TAG = "orchestrator"
 ORCHESTRATOR_RECURSION_LIMIT = 12
-MODEL_TOOLS = [find_recipes, compare_recipes_tool]
+MODEL_TOOLS = [find_recipes, compare_recipes_tool, present_recipe_tool]
 
 
 class OrchestratorState(TypedDict, total=False):
@@ -61,6 +64,7 @@ def build_graph(
     model: Any,
     search: SearchRunner = default_search,
     read_recipe: RecipeReader = default_read_recipe,
+    present: Callable[..., Any] | None = None,
     detect: Detector | None = None,
     checkpointer: Any | None = None,
 ) -> Any:
@@ -93,7 +97,12 @@ def build_graph(
         return {"messages": [reply]}
 
     def tools(state: OrchestratorState) -> dict[str, Any]:
-        return _run_tools(state, search=search, read_recipe=read_recipe)
+        return _run_tools(
+            state,
+            search=search,
+            read_recipe=read_recipe,
+            present=present or _default_present,
+        )
 
     graph = StateGraph(OrchestratorState)
     graph.add_node("load_context", load_context)
@@ -180,12 +189,15 @@ def _run_tools(
     *,
     search: SearchRunner,
     read_recipe: RecipeReader,
+    present: Callable[..., Any],
 ) -> dict[str, Any]:
     last = state["messages"][-1]
     constraints = ActiveConstraints.model_validate(state.get("active_constraints") or {})
     candidates = [
         RecipeCandidate.model_validate(item) for item in (state.get("candidates") or [])
     ]
+    selected_recipe_id = state.get("selected_recipe_id")
+    recipe_card = state.get("recipe_card")
     messages: list[ToolMessage] = []
     for call in getattr(last, "tool_calls", []) or []:
         name = call["name"]
@@ -210,6 +222,20 @@ def _run_tools(
                     left=args["left"],
                     right=args["right"],
                 )
+            elif name == PRESENT_TOOL:
+                recipe_id = str(args.get("recipe_id") or "")
+                presentation = present(
+                    recipe_id,
+                    language=state.get("language") or "English",
+                )
+                selected_recipe_id = recipe_id
+                recipe_card = presentation.as_state()
+                payload = {
+                    "recipe_id": recipe_id,
+                    "title": presentation.card.title,
+                    "image_path": presentation.image_path,
+                    "markdown": presentation.markdown,
+                }
             else:
                 payload = {"error": f"Unknown tool {name}"}
         except Exception as exc:  # noqa: BLE001
@@ -225,7 +251,15 @@ def _run_tools(
         "messages": messages,
         "active_constraints": constraints.model_dump(),
         "candidates": [item.model_dump() for item in candidates],
+        "selected_recipe_id": selected_recipe_id,
+        "recipe_card": recipe_card,
     }
+
+
+def _default_present(recipe_id: str, *, language: str) -> Any:
+    from tastyai.presentation import present_recipe
+
+    return present_recipe(recipe_id, language=language)
 
 
 def _flush(model: Any) -> None:

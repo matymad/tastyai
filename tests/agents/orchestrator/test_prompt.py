@@ -29,6 +29,7 @@ def test_prompt_locks_spanish_and_omits_pinecone() -> None:
     assert "keep 2 or 3 options" in folded
     assert "redirect" in folded
     assert "do not invent catalog results" in folded
-    assert "recipe_card is unused" in folded
+    assert "present_recipe" in folded
+    assert "recipe_card is unused" not in folded
     assert "r-1" in prompt
     assert "pinecone" not in folded

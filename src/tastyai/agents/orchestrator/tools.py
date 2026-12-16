@@ -13,6 +13,7 @@ from tastyai.agents.search.result import SearchResult
 
 FIND_TOOL = "find_recipes"
 COMPARE_TOOL = "compare_recipes"
+PRESENT_TOOL = "present_recipe"
 COMPARE_FIELDS = ("total_minutes", "carbs_g", "calories_kcal")
 CompareField = Literal["total_minutes", "carbs_g", "calories_kcal"]
 RecipeReader = Callable[[str], dict[str, Any]]
@@ -68,6 +69,12 @@ def compare_recipes_tool(
 ) -> str:
     """Compare two current candidates on total_minutes, carbs_g, or calories_kcal. left and right are first, second, third, or a recipe id. Does not search."""
     raise RuntimeError("compare_recipes runs inside the orchestrator graph")
+
+
+@tool(PRESENT_TOOL)
+def present_recipe_tool(recipe_id: str) -> str:
+    """Present one current candidate by recipe_id. Does not search."""
+    raise RuntimeError("present_recipe runs inside the orchestrator graph")
 
 
 def apply_find(
