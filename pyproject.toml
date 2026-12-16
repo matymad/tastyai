@@ -17,6 +17,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "langchain-mcp-adapters>=0.3.1",
     "lingua-language-detector>=1.4.2",
+    "langgraph-checkpoint-sqlite>=3.2.0",
 ]
 
 [project.scripts]

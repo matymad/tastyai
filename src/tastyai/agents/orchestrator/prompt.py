@@ -3,6 +3,7 @@
 from typing import Any
 
 from tastyai.agents.orchestrator.state import ActiveConstraints, RecipeCandidate
+from tastyai.memory.profile import UserProfile, compact_profile
 
 
 def build_system_prompt(state: dict[str, Any]) -> str:
@@ -38,6 +39,7 @@ def build_system_prompt(state: dict[str, Any]) -> str:
                 "Do not invent catalog results."
             ),
             "",
+            compact_profile(UserProfile.model_validate(state.get("profile") or {})),
             f"Active constraints: {constraints.model_dump_json()}",
             _candidate_lines(candidates),
         )

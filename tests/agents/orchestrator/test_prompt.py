@@ -1,5 +1,6 @@
 from tastyai.agents.orchestrator.prompt import build_system_prompt
 from tastyai.agents.orchestrator.state import ActiveConstraints, RecipeCandidate
+from tastyai.memory.profile import UserProfile
 
 
 def test_prompt_locks_spanish_and_omits_pinecone() -> None:
@@ -33,3 +34,17 @@ def test_prompt_locks_spanish_and_omits_pinecone() -> None:
     assert "recipe_card is unused" not in folded
     assert "r-1" in prompt
     assert "pinecone" not in folded
+
+
+def test_prompt_includes_a_stored_allergy() -> None:
+    prompt = build_system_prompt(
+        {
+            "language": "Spanish",
+            "profile": UserProfile(allergies=["peanut"], diet=["vegetarian"]).model_dump(),
+        }
+    )
+    folded = prompt.casefold()
+    assert "user profile:" in folded
+    assert "peanut" in folded
+    assert "vegetarian" in folded
+    assert "checkpoint" not in folded

@@ -1,5 +1,6 @@
-"""LangGraph orchestrator: load context, tool loop, memory-writer stub."""
+"""LangGraph orchestrator: load context, tool loop, then write memory."""
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Annotated, Any
@@ -36,6 +37,9 @@ from tastyai.agents.orchestrator.tools import (
 )
 from tastyai.config import Settings, load_settings
 from tastyai.llm import get_chat_model
+from tastyai.memory.profile import UserProfile
+from tastyai.memory.store import open_checkpointer, open_store, read_profile
+from tastyai.memory.writer import remember_turn
 
 ORCHESTRATOR_TAG = "orchestrator"
 ORCHESTRATOR_RECURSION_LIMIT = 12
@@ -52,11 +56,7 @@ class OrchestratorState(TypedDict, total=False):
     candidates: list[dict[str, Any]]
     selected_recipe_id: str | None
     recipe_card: dict[str, Any] | None
-
-
-def memory_writer(state: OrchestratorState) -> dict[str, Any]:
-    """Change 9 will write memory. This stub leaves state untouched."""
-    return {}
+    profile: dict[str, Any]
 
 
 def build_graph(
@@ -67,27 +67,38 @@ def build_graph(
     present: Callable[..., Any] | None = None,
     detect: Detector | None = None,
     checkpointer: Any | None = None,
+    store: Any | None = None,
+    memory_model: Any | None = None,
 ) -> Any:
-    """Compile the session graph. An in-memory checkpointer shares turns."""
+    """Compile the session graph. Tests inject MemorySaver; sessions use SQLite."""
 
     def load_context(state: OrchestratorState) -> dict[str, Any]:
-        update: dict[str, Any] = {}
-        if "recipe_card" not in state:
-            update["recipe_card"] = None
-        if "selected_recipe_id" not in state:
-            update["selected_recipe_id"] = None
-        if "candidates" not in state:
-            update["candidates"] = []
-        if "active_constraints" not in state:
-            update["active_constraints"] = {}
-        current = state.get("language")
-        kwargs: dict[str, Any] = {}
-        if detect is not None:
-            kwargs["detect"] = detect
-        locked = lock_language(current, state.get("messages") or [], **kwargs)
-        if locked and locked != current:
-            update["language"] = locked
+        return _load_context(state, detect=detect)
+
+    async def load_context_from_store(state: OrchestratorState) -> dict[str, Any]:
+        update = _load_context(state, detect=detect)
+        user_id = str(state.get("user_id") or "")
+        profile = await read_profile(store, user_id)
+        update["profile"] = profile.model_dump()
         return update
+
+    async def memory_writer(state: OrchestratorState) -> dict[str, Any]:
+        user_id = str(state.get("user_id") or "")
+        if store is None or not user_id:
+            return {}
+        model = memory_model if memory_model is not None else _judge_model(user_id)
+        merged = await remember_turn(
+            store,
+            user_id=user_id,
+            messages=list(state.get("messages") or []),
+            profile=UserProfile.model_validate(state.get("profile") or {}),
+            model=model,
+        )
+        return {"profile": merged.model_dump()}
+
+    def memory_writer_without_store(state: OrchestratorState) -> dict[str, Any]:
+        """Unit tests that do not open SQLite leave the profile untouched."""
+        return {}
 
     def orchestrator(state: OrchestratorState) -> dict[str, Any]:
         prompt = build_system_prompt(state)
@@ -105,10 +116,16 @@ def build_graph(
         )
 
     graph = StateGraph(OrchestratorState)
-    graph.add_node("load_context", load_context)
+    graph.add_node(
+        "load_context",
+        load_context_from_store if store is not None else load_context,
+    )
     graph.add_node("orchestrator", orchestrator)
     graph.add_node("tools", tools)
-    graph.add_node("memory_writer", memory_writer)
+    graph.add_node(
+        "memory_writer",
+        memory_writer if store is not None else memory_writer_without_store,
+    )
     graph.set_entry_point("load_context")
     graph.add_edge("load_context", "orchestrator")
     graph.add_conditional_edges(
@@ -119,6 +136,36 @@ def build_graph(
     graph.add_edge("tools", "orchestrator")
     graph.add_edge("memory_writer", END)
     return graph.compile(checkpointer=checkpointer or MemorySaver())
+
+
+def _load_context(
+    state: OrchestratorState,
+    *,
+    detect: Detector | None,
+) -> dict[str, Any]:
+    update: dict[str, Any] = {}
+    if "recipe_card" not in state:
+        update["recipe_card"] = None
+    if "selected_recipe_id" not in state:
+        update["selected_recipe_id"] = None
+    if "candidates" not in state:
+        update["candidates"] = []
+    if "active_constraints" not in state:
+        update["active_constraints"] = {}
+    if "profile" not in state:
+        update["profile"] = UserProfile().model_dump()
+    current = state.get("language")
+    kwargs: dict[str, Any] = {}
+    if detect is not None:
+        kwargs["detect"] = detect
+    locked = lock_language(current, state.get("messages") or [], **kwargs)
+    if locked and locked != current:
+        update["language"] = locked
+    return update
+
+
+def _judge_model(user_id: str) -> Any:
+    return get_chat_model("judge", user_id=user_id, tags=["memory-writer"])
 
 
 def run_orchestrator(
@@ -134,34 +181,70 @@ def run_orchestrator(
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Run one user message in a session and return the graph state."""
-    owned_model = False
-    if graph is None:
-        if model is None:
-            settings = settings or load_settings()
-            model = get_chat_model(
-                "orchestrator",
-                user_id=user_id,
-                tags=[ORCHESTRATOR_TAG],
-                settings=settings,
-            )
-            owned_model = True
-        graph = build_graph(
+    if graph is not None:
+        return graph.invoke(
+            _turn_input(message, user_id),
+            invoke_config(session_id, user_id),
+        )
+    return asyncio.run(
+        _run_durable(
+            message,
+            session_id=session_id,
+            user_id=user_id,
             model=model,
             search=search,
             read_recipe=read_recipe,
             detect=detect,
+            settings=settings,
+        )
+    )
+
+
+async def _run_durable(
+    message: str,
+    *,
+    session_id: str,
+    user_id: str,
+    model: Any | None,
+    search: SearchRunner,
+    read_recipe: RecipeReader,
+    detect: Detector | None,
+    settings: Settings | None,
+) -> dict[str, Any]:
+    """One turn against SQLite. Reopening the files resumes the thread."""
+    settings = settings or load_settings()
+    owned_model = model is None
+    if model is None:
+        model = get_chat_model(
+            "orchestrator",
+            user_id=user_id,
+            tags=[ORCHESTRATOR_TAG],
+            settings=settings,
         )
     try:
-        return graph.invoke(
-            {
-                "messages": [HumanMessage(content=message)],
-                "user_id": user_id,
-            },
-            invoke_config(session_id, user_id),
-        )
+        async with open_checkpointer() as checkpointer, open_store() as store:
+            graph = build_graph(
+                model=model,
+                search=search,
+                read_recipe=read_recipe,
+                detect=detect,
+                checkpointer=checkpointer,
+                store=store,
+            )
+            return await graph.ainvoke(
+                _turn_input(message, user_id),
+                invoke_config(session_id, user_id),
+            )
     finally:
         if owned_model:
             _flush(model)
+
+
+def _turn_input(message: str, user_id: str) -> dict[str, Any]:
+    return {
+        "messages": [HumanMessage(content=message)],
+        "user_id": user_id,
+    }
 
 
 def invoke_config(session_id: str, user_id: str) -> dict[str, Any]:

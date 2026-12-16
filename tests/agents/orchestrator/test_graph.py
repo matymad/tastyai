@@ -9,7 +9,6 @@ from tastyai.agents.orchestrator.graph import (
     ORCHESTRATOR_TAG,
     build_graph,
     invoke_config,
-    memory_writer,
     run_orchestrator,
 )
 from tastyai.agents.orchestrator.state import RecipeCandidate
@@ -46,7 +45,7 @@ def test_orchestrator_model_uses_the_registry_role(settings) -> None:
     assert model._tags == [ORCHESTRATOR_TAG]
 
 
-def test_graph_nodes_and_memory_writer_are_a_stub() -> None:
+def test_graph_nodes_include_memory_writer_without_opening_sqlite() -> None:
     graph = build_graph(model=_scripted("Hola."))
     assert {
         "load_context",
@@ -54,7 +53,6 @@ def test_graph_nodes_and_memory_writer_are_a_stub() -> None:
         "tools",
         "memory_writer",
     } <= set(graph.nodes)
-    assert memory_writer({"messages": []}) == {}
 
 
 def test_turn_ends_with_an_assistant_reply() -> None:
