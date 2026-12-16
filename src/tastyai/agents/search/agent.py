@@ -1,6 +1,5 @@
 """Stateless ReAct search over the recipe-catalog MCP tools."""
 
-import asyncio
 import warnings
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -19,6 +18,7 @@ from langchain_core.tools import BaseTool
 from tastyai.agents.search.brief import SearchBrief
 from tastyai.agents.search.prompt import CATALOG_TOOL_NAMES, build_system_prompt
 from tastyai.agents.search.result import SearchResult
+from tastyai.concurrency import run_coro
 from tastyai.config import Settings, load_settings
 from tastyai.llm import get_chat_model
 
@@ -106,7 +106,7 @@ def build_search_agent(
     """Build a stateless agent. Inject `tools` and `model` in tests to stay offline."""
     settings = settings or load_settings()
     if tools is None:
-        selected = asyncio.run(load_catalog_tools(settings.mcp_server_url))
+        selected = run_coro(lambda: load_catalog_tools(settings.mcp_server_url))
     else:
         selected = select_catalog_tools(tools)
     if model is None:
@@ -141,21 +141,71 @@ def run_search(
     agent: SearchAgent | None = None,
 ) -> SearchResult:
     """Run the agent once and return its parsed result."""
+    if agent is None and tools is None:
+        # Load the MCP client and call it on one loop. Splitting those steps
+        # across loops leaves the client's lock bound to the wrong loop.
+        return run_coro(
+            lambda: _run_live_search(brief, model=model, settings=settings)
+        )
     search_agent = agent or build_search_agent(
         brief,
         tools=tools,
         model=model,
         settings=settings,
     )
+    return _execute_search(search_agent)
+
+
+async def _run_live_search(
+    brief: SearchBrief,
+    *,
+    model: BaseChatModel | None,
+    settings: Settings | None,
+) -> SearchResult:
+    settings = settings or load_settings()
+    selected = await load_catalog_tools(settings.mcp_server_url)
+    if model is None:
+        model = get_chat_model(
+            "search",
+            tags=[SEARCH_AGENT_TAG],
+            settings=settings,
+        )
+    search_agent = build_search_agent(
+        brief,
+        tools=selected,
+        model=model,
+        settings=settings,
+    )
+    return await _execute_search_async(search_agent)
+
+
+def _execute_search(search_agent: SearchAgent) -> SearchResult:
     payload = {"messages": [{"role": "user", "content": "Satisfy this search brief."}]}
     config = {"recursion_limit": search_agent.recursion_limit}
     try:
         if _uses_async_tools(search_agent.graph):
-            state = asyncio.run(search_agent.graph.ainvoke(payload, config))
+            state = run_coro(lambda: search_agent.graph.ainvoke(payload, config))
         else:
             state = search_agent.graph.invoke(payload, config)
     finally:
         _flush(search_agent.model)
+    return _search_result(state)
+
+
+async def _execute_search_async(search_agent: SearchAgent) -> SearchResult:
+    payload = {"messages": [{"role": "user", "content": "Satisfy this search brief."}]}
+    config = {"recursion_limit": search_agent.recursion_limit}
+    try:
+        if _uses_async_tools(search_agent.graph):
+            state = await search_agent.graph.ainvoke(payload, config)
+        else:
+            state = search_agent.graph.invoke(payload, config)
+    finally:
+        _flush(search_agent.model)
+    return _search_result(state)
+
+
+def _search_result(state: Any) -> SearchResult:
     response = state.get("structured_response") if isinstance(state, dict) else None
     if isinstance(response, SearchResult):
         return response

@@ -27,11 +27,15 @@ from tastyai.agents.orchestrator.tools import (
     RecipeReader,
     SearchRunner,
     apply_find,
+    apply_find_async,
     compare_recipes,
     compare_recipes_tool,
     constraint_patch,
+    default_present_async,
     default_read_recipe,
+    default_read_recipe_async,
     default_search,
+    default_search_async,
     find_recipes,
     present_recipe_tool,
 )
@@ -69,6 +73,7 @@ def build_graph(
     checkpointer: Any | None = None,
     store: Any | None = None,
     memory_model: Any | None = None,
+    durable: bool = False,
 ) -> Any:
     """Compile the session graph. Tests inject MemorySaver; sessions use SQLite."""
 
@@ -115,13 +120,25 @@ def build_graph(
             present=present or _default_present,
         )
 
+    async def tools_on_loop(state: OrchestratorState) -> dict[str, Any]:
+        return await _run_tools_async(
+            state,
+            search=default_search_async if search is default_search else search,
+            read_recipe=(
+                default_read_recipe_async
+                if read_recipe is default_read_recipe
+                else read_recipe
+            ),
+            present=default_present_async if present is None else present,
+        )
+
     graph = StateGraph(OrchestratorState)
     graph.add_node(
         "load_context",
         load_context_from_store if store is not None else load_context,
     )
     graph.add_node("orchestrator", orchestrator)
-    graph.add_node("tools", tools)
+    graph.add_node("tools", tools_on_loop if durable else tools)
     graph.add_node(
         "memory_writer",
         memory_writer if store is not None else memory_writer_without_store,
@@ -187,7 +204,7 @@ def run_orchestrator(
             invoke_config(session_id, user_id),
         )
     return asyncio.run(
-        _run_durable(
+        run_orchestrator_turn(
             message,
             session_id=session_id,
             user_id=user_id,
@@ -200,16 +217,16 @@ def run_orchestrator(
     )
 
 
-async def _run_durable(
+async def run_orchestrator_turn(
     message: str,
     *,
     session_id: str,
-    user_id: str,
-    model: Any | None,
-    search: SearchRunner,
-    read_recipe: RecipeReader,
-    detect: Detector | None,
-    settings: Settings | None,
+    user_id: str = "demo",
+    model: Any | None = None,
+    search: SearchRunner = default_search,
+    read_recipe: RecipeReader = default_read_recipe,
+    detect: Detector | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     """One turn against SQLite. Reopening the files resumes the thread."""
     settings = settings or load_settings()
@@ -230,6 +247,7 @@ async def _run_durable(
                 detect=detect,
                 checkpointer=checkpointer,
                 store=store,
+                durable=True,
             )
             return await graph.ainvoke(
                 _turn_input(message, user_id),
@@ -311,6 +329,81 @@ def _run_tools(
                     recipe_id,
                     language=state.get("language") or "English",
                 )
+                selected_recipe_id = recipe_id
+                recipe_card = presentation.as_state()
+                payload = {
+                    "recipe_id": recipe_id,
+                    "title": presentation.card.title,
+                    "image_path": presentation.image_path,
+                    "markdown": presentation.markdown,
+                }
+            else:
+                payload = {"error": f"Unknown tool {name}"}
+        except Exception as exc:  # noqa: BLE001
+            payload = {"error": f"{type(exc).__name__}: {exc}"}
+        messages.append(
+            ToolMessage(
+                content=json.dumps(payload),
+                tool_call_id=call["id"],
+                name=name,
+            )
+        )
+    return {
+        "messages": messages,
+        "active_constraints": constraints.model_dump(),
+        "candidates": [item.model_dump() for item in candidates],
+        "selected_recipe_id": selected_recipe_id,
+        "recipe_card": recipe_card,
+    }
+
+
+async def _run_tools_async(
+    state: OrchestratorState,
+    *,
+    search: Callable[..., Any],
+    read_recipe: Callable[..., Any],
+    present: Callable[..., Any],
+) -> dict[str, Any]:
+    """Catalog calls stay on the graph loop. A second loop breaks the MCP client."""
+    last = state["messages"][-1]
+    constraints = ActiveConstraints.model_validate(state.get("active_constraints") or {})
+    candidates = [
+        RecipeCandidate.model_validate(item) for item in (state.get("candidates") or [])
+    ]
+    selected_recipe_id = state.get("selected_recipe_id")
+    recipe_card = state.get("recipe_card")
+    messages: list[ToolMessage] = []
+    for call in getattr(last, "tool_calls", []) or []:
+        name = call["name"]
+        args = dict(call.get("args") or {})
+        try:
+            if name == FIND_TOOL:
+                outcome = await apply_find_async(
+                    query=str(args.get("query") or constraints.query),
+                    patch=constraint_patch(args),
+                    constraints=constraints,
+                    shown_ids=[item.recipe_id for item in candidates],
+                    search=search,
+                    read_recipe=read_recipe,
+                )
+                constraints = outcome.constraints
+                candidates = outcome.candidates
+                payload: Any = outcome.as_tool_payload()
+            elif name == COMPARE_TOOL:
+                payload = compare_recipes(
+                    candidates,
+                    field=str(args["field"]),
+                    left=args["left"],
+                    right=args["right"],
+                )
+            elif name == PRESENT_TOOL:
+                recipe_id = str(args.get("recipe_id") or "")
+                presentation = present(
+                    recipe_id,
+                    language=state.get("language") or "English",
+                )
+                if hasattr(presentation, "__await__"):
+                    presentation = await presentation
                 selected_recipe_id = recipe_id
                 recipe_card = presentation.as_state()
                 payload = {

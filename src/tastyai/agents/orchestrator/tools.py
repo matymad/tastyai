@@ -150,6 +150,49 @@ def compare_recipes(
     }
 
 
+async def apply_find_async(
+    *,
+    query: str,
+    patch: dict[str, Any],
+    constraints: ActiveConstraints | dict[str, Any],
+    shown_ids: list[str],
+    search: Callable[..., Any],
+    read_recipe: Callable[..., Any],
+) -> FindOutcome:
+    """Same merge as `apply_find`, awaiting the catalog on the caller's loop."""
+    current = ActiveConstraints.model_validate(constraints or {})
+    merged = _merge(current, patch, query)
+    exclude = _unique([*current.shown_ids, *shown_ids])
+    brief = SearchBrief(
+        query=merged.query,
+        hard=HardConstraints(
+            cuisine=merged.cuisine,
+            meal_type=merged.meal_type,
+            diet_tags=list(merged.diet_tags),
+            max_minutes=merged.max_minutes,
+            max_carbs_g=merged.max_carbs_g,
+            max_calories=merged.max_calories,
+            exclude_ingredients=list(merged.exclude_ingredients),
+            allergies=list(merged.allergies),
+        ),
+        exclude_ids=exclude,
+        k=3,
+    )
+    result = await _awaitable(search(brief))
+    candidates = []
+    for item in result.candidates:
+        record = await _awaitable(read_recipe(item.recipe_id))
+        candidates.append(
+            _candidate_from_record(item.recipe_id, item.title, item.key_facts, record)
+        )
+    merged.shown_ids = _unique([*exclude, *(item.recipe_id for item in candidates)])
+    return FindOutcome(
+        candidates=candidates,
+        constraints=merged,
+        relaxed=list(result.relaxed),
+    )
+
+
 def default_search(brief: SearchBrief) -> SearchResult:
     """Live search agent. Tests inject their own runner."""
     from tastyai.agents.search.agent import run_search
@@ -157,13 +200,40 @@ def default_search(brief: SearchBrief) -> SearchResult:
     return run_search(brief)
 
 
+async def default_search_async(brief: SearchBrief) -> SearchResult:
+    """Search on the orchestrator's event loop. Do not hop to another loop."""
+    from tastyai.agents.search.agent import _run_live_search
+
+    return await _run_live_search(brief, model=None, settings=None)
+
+
 def default_read_recipe(recipe_id: str) -> dict[str, Any]:
     """Load comparison numbers through the catalog MCP tool, not the index."""
-    import asyncio
-
+    from tastyai.concurrency import run_coro
     from tastyai.config import load_settings
 
-    return asyncio.run(_read_catalog_recipe(load_settings().mcp_server_url, recipe_id))
+    url = load_settings().mcp_server_url
+    return run_coro(lambda: _read_catalog_recipe(url, recipe_id))
+
+
+async def default_read_recipe_async(recipe_id: str) -> dict[str, Any]:
+    """Read one recipe on the orchestrator's event loop."""
+    from tastyai.config import load_settings
+
+    return await _read_catalog_recipe(load_settings().mcp_server_url, recipe_id)
+
+
+async def default_present_async(recipe_id: str, *, language: str) -> Any:
+    """Present a recipe without opening the catalog client on another loop."""
+    from tastyai.config import load_settings
+    from tastyai.presentation import _fetch_catalog_recipe, present_recipe
+
+    record = await _fetch_catalog_recipe(load_settings().mcp_server_url, recipe_id)
+    return present_recipe(
+        recipe_id,
+        language=language,
+        fetch=lambda _recipe_id: record,
+    )
 
 
 def constraint_patch(args: dict[str, Any]) -> dict[str, Any]:
@@ -202,7 +272,21 @@ def _candidate_from(
     key_facts: str,
     read_recipe: RecipeReader,
 ) -> RecipeCandidate:
-    record = _as_record(read_recipe(recipe_id))
+    return _candidate_from_record(
+        recipe_id,
+        title,
+        key_facts,
+        read_recipe(recipe_id),
+    )
+
+
+def _candidate_from_record(
+    recipe_id: str,
+    title: str,
+    key_facts: str,
+    record: Any,
+) -> RecipeCandidate:
+    record = _as_record(record)
     total = record.get("total_time_minutes")
     if total is None:
         total = record.get("total_minutes")
@@ -214,6 +298,12 @@ def _candidate_from(
         carbs_g=_number(record.get("carbs_g")),
         calories_kcal=_number(record.get("calories_kcal")),
     )
+
+
+async def _awaitable(value: Any) -> Any:
+    if hasattr(value, "__await__"):
+        return await value
+    return value
 
 
 def _as_record(payload: Any) -> dict[str, Any]:

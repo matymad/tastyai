@@ -1,11 +1,60 @@
+x-app: &app
+  build: .
+  volumes:
+    - .:/home/pn/app
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  user: root
+
 services:
   tastyai:
-    build: .
+    <<: *app
     container_name: tastyai
+
+  catalog:
+    <<: *app
     ports:
-      - "8888:8888"
-    volumes:
-      - .:/home/pn/app
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    user: root
+      - "8001:8001"
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8001"
+    command: uv run python scripts/run_recipe_catalog.py
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; socket.create_connection(('127.0.0.1', 8001), 2).close()",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  chat:
+    <<: *app
+    ports:
+      - "8501:8501"
+    environment:
+      MCP_SERVER_URL: http://catalog:8001/mcp
+      PYTHONPATH: /home/pn/app
+    command:
+      [
+        "uv",
+        "run",
+        "streamlit",
+        "run",
+        "app/streamlit_app.py",
+        "--server.address",
+        "0.0.0.0",
+        "--server.port",
+        "8501",
+        "--server.headless",
+        "true",
+        "--server.fileWatcherType",
+        "none",
+      ]
+    depends_on:
+      catalog:
+        condition: service_healthy

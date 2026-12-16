@@ -65,11 +65,11 @@ def present_recipe(
 
 def default_fetch(recipe_id: str) -> dict[str, Any]:
     """Load one recipe through the catalog MCP tool."""
-    import asyncio
-
+    from tastyai.concurrency import run_coro
     from tastyai.config import load_settings
 
-    return asyncio.run(_fetch_catalog_recipe(load_settings().mcp_server_url, recipe_id))
+    url = load_settings().mcp_server_url
+    return run_coro(lambda: _fetch_catalog_recipe(url, recipe_id))
 
 
 def _record(recipe_id: str) -> CostRecorder:
