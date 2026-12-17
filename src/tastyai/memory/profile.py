@@ -1,6 +1,6 @@
 """Long-term profile for one user. Transcripts stay in the checkpointer."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class UserProfile(BaseModel):
@@ -16,6 +16,11 @@ class UserProfile(BaseModel):
     usual_time_budget: str | None = None
     chosen_recipe_ids: list[str] = Field(default_factory=list)
     last_session_summary: str | None = None
+
+    @field_validator("usual_time_budget", mode="before")
+    @classmethod
+    def _time_budget_text(cls, value: object) -> object:
+        return _budget_text(value)
 
 
 class ProfileUpdate(BaseModel):
@@ -33,6 +38,20 @@ class ProfileUpdate(BaseModel):
     last_session_summary: str | None = None
     retract_allergies: list[str] = Field(default_factory=list)
     retract_diet: list[str] = Field(default_factory=list)
+
+    @field_validator("usual_time_budget", mode="before")
+    @classmethod
+    def _time_budget_text(cls, value: object) -> object:
+        return _budget_text(value)
+
+
+def _budget_text(value: object) -> object:
+    """The judge often sends a minute count. The profile stores text."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    return value
 
 
 def compact_profile(profile: UserProfile) -> str:

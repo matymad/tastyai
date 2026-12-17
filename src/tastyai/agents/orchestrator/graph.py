@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, Any
 
 from langchain_core.messages import (
@@ -42,7 +43,12 @@ from tastyai.agents.orchestrator.tools import (
 from tastyai.config import Settings, load_settings
 from tastyai.llm import get_chat_model
 from tastyai.memory.profile import UserProfile
-from tastyai.memory.store import open_checkpointer, open_store, read_profile
+from tastyai.memory.store import (
+    open_checkpointer,
+    open_store,
+    read_profile,
+    state_paths,
+)
 from tastyai.memory.writer import remember_turn
 
 ORCHESTRATOR_TAG = "orchestrator"
@@ -225,33 +231,55 @@ async def run_orchestrator_turn(
     model: Any | None = None,
     search: SearchRunner = default_search,
     read_recipe: RecipeReader = default_read_recipe,
+    present: Callable[..., Any] | None = None,
     detect: Detector | None = None,
     settings: Settings | None = None,
+    state_dir: Path | None = None,
+    memory_model: Any | None = None,
+    trace_session_id: str | None = None,
+    trace_tags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """One turn against SQLite. Reopening the files resumes the thread."""
-    settings = settings or load_settings()
+    """One turn against SQLite. Reopening the files resumes the thread.
+
+    `state_dir` selects the checkpoint and profile files. When it is omitted,
+    both stay under `data/state`. `present` replaces recipe presentation.
+    """
     owned_model = model is None
     if model is None:
+        settings = settings or load_settings()
         model = get_chat_model(
             "orchestrator",
             user_id=user_id,
             tags=[ORCHESTRATOR_TAG],
             settings=settings,
         )
+    checkpoint_path, memory_path = state_paths(
+        Path(state_dir) if state_dir is not None else None
+    )
     try:
-        async with open_checkpointer() as checkpointer, open_store() as store:
+        async with (
+            open_checkpointer(checkpoint_path) as checkpointer,
+            open_store(memory_path) as store,
+        ):
             graph = build_graph(
                 model=model,
                 search=search,
                 read_recipe=read_recipe,
+                present=present,
                 detect=detect,
                 checkpointer=checkpointer,
                 store=store,
+                memory_model=memory_model,
                 durable=True,
             )
             return await graph.ainvoke(
                 _turn_input(message, user_id),
-                invoke_config(session_id, user_id),
+                invoke_config(
+                    session_id,
+                    user_id,
+                    trace_session_id=trace_session_id,
+                    trace_tags=trace_tags,
+                ),
             )
     finally:
         if owned_model:
@@ -265,15 +293,23 @@ def _turn_input(message: str, user_id: str) -> dict[str, Any]:
     }
 
 
-def invoke_config(session_id: str, user_id: str) -> dict[str, Any]:
-    """Langfuse session id is the chat session id."""
+def invoke_config(
+    session_id: str,
+    user_id: str,
+    *,
+    trace_session_id: str | None = None,
+    trace_tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """Langfuse session id is the chat session id unless a trace session is set."""
     return {
         "configurable": {"thread_id": session_id},
         "recursion_limit": ORCHESTRATOR_RECURSION_LIMIT,
         "metadata": {
-            "langfuse_session_id": session_id,
+            "langfuse_session_id": trace_session_id or session_id,
             "langfuse_user_id": user_id,
-            "langfuse_tags": [ORCHESTRATOR_TAG],
+            "langfuse_tags": (
+                list(trace_tags) if trace_tags is not None else [ORCHESTRATOR_TAG]
+            ),
         },
     }
 

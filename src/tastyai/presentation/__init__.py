@@ -46,16 +46,22 @@ def present_recipe(
     cache_dir: Path = DEFAULT_CACHE_DIR,
     poster: Poster | None = None,
     record_cost: CostRecorder | None = None,
+    image: bool = True,
 ) -> Presentation:
-    """Fetch, translate once, render, and cache an image. The image prompt stays English."""
+    """Fetch, translate once, and render. Image generation stays on unless disabled.
+
+    The image prompt stays English. `image=False` still returns the translated
+    card and markdown and does not call the Images API.
+    """
     record = (fetch or default_fetch)(recipe_id)
     english = card_from_catalog(record)
-    prompt = build_image_prompt(english)
     translated = (translate or default_translate)(english, language)
     markdown = render_markdown(translated)
+    if not image:
+        return Presentation(card=translated, markdown=markdown, image_path="")
     path = generate_image(
         english.recipe_id,
-        prompt,
+        build_image_prompt(english),
         cache_dir=cache_dir,
         poster=poster,
         record_cost=record_cost if record_cost is not None else _record(english.recipe_id),

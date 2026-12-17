@@ -193,11 +193,21 @@ def test_selection_writes_the_card_and_does_not_search() -> None:
     assert "Pasta española" in state["recipe_card"]["markdown"]
 
 
+def _catalog_modules() -> set[str]:
+    return {
+        name
+        for name in sys.modules
+        if name == "pinecone"
+        or name.startswith("pinecone.")
+        or name.startswith("tastyai.index")
+    }
+
+
 def test_orchestrator_package_does_not_import_pinecone_or_the_index() -> None:
+    before = _catalog_modules()
     from tastyai.agents import orchestrator
 
-    assert "pinecone" not in sys.modules
-    assert "tastyai.index" not in sys.modules
+    assert _catalog_modules() <= before
     root = Path(orchestrator.__file__).resolve().parent
     for path in root.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))

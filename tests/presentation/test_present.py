@@ -43,11 +43,44 @@ def test_spanish_presentation_stores_card_markdown_and_image(tmp_path) -> None:
     assert costs == [0.02]
 
 
+def test_image_disabled_skips_the_poster_and_returns_markdown(tmp_path) -> None:
+    def poster(_payload: dict) -> dict:
+        raise AssertionError("poster should not be called")
+
+    def record_cost(_cost: float) -> None:
+        raise AssertionError("image cost should not be recorded")
+
+    shown = present_recipe(
+        "r-1",
+        language="Spanish",
+        fetch=lambda _recipe_id: _RECORD,
+        translate=lambda card, _language: card,
+        cache_dir=tmp_path,
+        poster=poster,
+        record_cost=record_cost,
+        image=False,
+    )
+    assert shown.card.title == "Tomato pasta"
+    assert "Boil the pasta" in shown.markdown
+    assert shown.image_path == ""
+    assert list(tmp_path.glob("*.png")) == []
+
+
+def _catalog_modules() -> set[str]:
+    return {
+        name
+        for name in sys.modules
+        if name == "pinecone"
+        or name.startswith("pinecone.")
+        or name.startswith("tastyai.index")
+    }
+
+
 def test_presentation_package_does_not_import_pinecone_or_the_index() -> None:
+    before = _catalog_modules()
     from tastyai import presentation
 
-    assert "pinecone" not in sys.modules
-    assert "tastyai.index" not in sys.modules
+    assert _catalog_modules() <= before
     root = Path(presentation.__file__).resolve().parent
     for path in root.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))

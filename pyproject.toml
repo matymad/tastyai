@@ -36,3 +36,7 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src"]
+addopts = "--import-mode=importlib"
+markers = [
+    "eval: live conversation suite; needs the catalog MCP, OpenRouter, and Langfuse",
+]

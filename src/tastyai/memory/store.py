@@ -16,6 +16,15 @@ MEMORY_PATH = PROJECT_ROOT / "data" / "state" / "memory.sqlite"
 PROFILE_KEY = "profile"
 
 
+def state_paths(state_dir: Path | None = None) -> tuple[Path, Path]:
+    """Checkpoint file and profile file. The default directory is `data/state`.
+
+    This does not create the directory or the files.
+    """
+    root = CHECKPOINT_PATH.parent if state_dir is None else Path(state_dir)
+    return root / "checkpoints.sqlite", root / "memory.sqlite"
+
+
 def user_namespace(user_id: str) -> tuple[str, str]:
     return ("users", user_id)
 

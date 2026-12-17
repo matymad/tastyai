@@ -1,4 +1,4 @@
-from tastyai.memory.profile import UserProfile, compact_profile
+from tastyai.memory.profile import ProfileUpdate, UserProfile, compact_profile
 
 
 def test_profile_round_trip_allows_an_unset_field() -> None:
@@ -15,6 +15,13 @@ def test_profile_round_trip_allows_an_unset_field() -> None:
     assert again == profile
     assert again.usual_time_budget is None
     assert again.allergies == ["peanut"]
+
+
+def test_numeric_time_budget_is_stored_as_text() -> None:
+    update = ProfileUpdate.model_validate({"usual_time_budget": 20})
+    profile = UserProfile.model_validate({"usual_time_budget": 65})
+    assert update.usual_time_budget == "20"
+    assert profile.usual_time_budget == "65"
 
 
 def test_compact_profile_lists_fields_without_a_transcript() -> None:

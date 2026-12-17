@@ -121,11 +121,21 @@ def test_run_search_uses_async_catalog_tools() -> None:
     assert calls == ["search_recipes"]
 
 
+def _catalog_modules() -> set[str]:
+    return {
+        name
+        for name in sys.modules
+        if name == "pinecone"
+        or name.startswith("pinecone.")
+        or name.startswith("tastyai.index")
+    }
+
+
 def test_search_package_does_not_import_pinecone_or_the_index() -> None:
+    before = _catalog_modules()
     from tastyai.agents import search
 
-    assert "pinecone" not in sys.modules
-    assert "tastyai.index" not in sys.modules
+    assert _catalog_modules() <= before
     root = Path(search.__file__).resolve().parent
     for path in root.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
