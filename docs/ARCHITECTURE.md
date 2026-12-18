@@ -55,6 +55,25 @@ flowchart LR
 
 * Can be found in docs\graphs\search_agent.mmd
 
+### Evaluation suite
+
+The catalog MCP server must already be listening. `python -m evals.run` does not start it, and it does not open the Streamlit app.
+
+```mermaid
+flowchart LR
+    jsonl["conversations.jsonl: 20 cases"] --> sync["upsert Langfuse dataset tastyai-conversations"]
+    sync --> runner["evals.run: one case at a time"]
+    runner -->|"temp state_dir"| turn["run_orchestrator_turn"]
+    turn --> mcpServer["recipe-catalog MCP server"]
+    turn --> transcript["Transcript"]
+    transcript --> det["deterministic scores"]
+    transcript --> judgeNode["judge: four scores, temperature 0"]
+    runner -->|"session cost after flush"| gate["regression gate"]
+    det --> gate
+    judgeNode --> gate
+    gate --> status["exit 0 or 1"]
+```
+
 ## 3. Components: agents, tools and functions
 
 - **Orchestrator (agent).** Main agent that chooses between searching, comparing, refining, presenting or answering directly. Those decisions are based on the conversation with the user. It owns session state so it remembers constraints and dietary restrictions across sessions.
@@ -63,7 +82,7 @@ flowchart LR
 
 - **`compare_recipes` (function).** Compares `total_minutes`, `carbs_g`, or `calories_kcal` between retrived options. No LLM call needed and missing values are reported as-is rather than gessing (or halucinating).
 
-- **`present_recipe` (pipeline).** Data fetched via MPC. It builds a `RecipeCard` in markdown and generates or reuses an image based on the `recipe_id`.
+- **`present_recipe` (pipeline).** Data fetched via MCP. It builds a `RecipeCard` in markdown and generates or reuses an image based on the `recipe_id`. `image=False` still returns the translated card and skips the Images API. The chat leaves image generation on. The evaluation runner turns it off except for cases tagged `image`.
 
 ## 4. Conversation context
 
@@ -74,6 +93,8 @@ flowchart LR
 **Long-term memory stores facts.** Transcript chats are not stored, just the facts that can be appended to the user profile.
 
 **Memory writes are deterministic.** Updates on user profile using `merge_profile` method at `Profile Update`. Allergies and dietary restrictions are removed via explicit `retract` word in the chat.
+
+**State files have a default directory.** Checkpoints and the profile store live in `data/state` unless the caller passes `state_dir`. The evaluation runner passes a fresh temporary directory, so a suite run does not open `checkpoints.sqlite` or `memory.sqlite` from the demo.
 
 ## 5. MCP use and why
 
@@ -107,9 +128,9 @@ There's one MCP server running as a separate container called `recipe_catalog` u
 - 2,231,142 rows categorized by source: Gathered (1,643,098) and Recipes1M (588,044)
 - No cook time, cuisine, servings, or nutrition anywhere in the source. This is the main gap the enrichment process has to fill.
 
-A cleanup + prefilter step was applied to the whole dataset using pandas/NumPy, reducing the number of rows to 60K. In this process, dataset records were rejected/accepted considering titles of 3-100 chars, 3-20 ingredients and non-foods dropped. A sample of 30k recipes were selected afterwards, considering different demo keyworkds like lasagna, skillet, parmesan, etc. Lastly, arround 30k recipes were selected for ones that lack cuisine, diet, reliable time, and nutrition facts. `google/gemini-2.5-flash-lite` was selected for that purpose (one recipe per call) and it took arround 8 hours to get those 30K recipes down to 23K after validations. Enrichment cost was arround $4 USD in the process.
+A cleanup + prefilter step was applied to the whole dataset using pandas/NumPy, reducing the number of rows to 60K. In this process, dataset records were rejected/accepted considering titles of 3-100 chars, 3-20 ingredients and non-foods dropped. A sample of 30k recipes were selected afterwards, considering different demo keyworkds like lasagna, skillet, parmesan, etc. Lastly, around 30k recipes were selected for ones that lack cuisine, diet, reliable time, and nutrition facts. `google/gemini-2.5-flash-lite` was selected for that purpose (one recipe per call) and it took around 8 hours to get those 30K recipes down to 23K after validations. Enrichment cost was around $4 USD in the process.
 
-For the recipe index, Pinecone was selected due to the familiarity with the tool throughout the AI Course and a free-tier available to index arround 23k recipes. For the embeddings `llama-text-embed-v2` was selected for that purpose because it is the recommended dense model by Pinecone, it's multilingual and accepts longer inputs compared to `multilingual-e5-large`. The `search_text ` was embedded in pinecone and fields like `total_minutes`, `carbs_g`, `calories_kcal`, `cuisine`, `meal_types`, `diet_tags`, `ingredients`, `recipe_id` were added to the index for filtering.
+For the recipe index, Pinecone was selected due to the familiarity with the tool throughout the AI Course and a free-tier available to index around 23k recipes. For the embeddings `llama-text-embed-v2` was selected for that purpose because it is the recommended dense model by Pinecone, it's multilingual and accepts longer inputs compared to `multilingual-e5-large`. The `search_text ` was embedded in pinecone and fields like `total_minutes`, `carbs_g`, `calories_kcal`, `cuisine`, `meal_types`, `diet_tags`, `ingredients`, `recipe_id` were added to the index for filtering.
 
 ## 7. Search agent behaviour
 
@@ -120,7 +141,7 @@ For the recipe index, Pinecone was selected due to the familiarity with the tool
 ## 8. Concurrency and the UI
 
 - StreamlitUI was used to build the Web UI. It runs the search script synchronously. LangGraph tools and the MCP are async but bound to the loop that created them.
-- Each turn opens the SQLite checkpointer and store, invokes the graph, and closes them, so a restarted app resumes the same `thread_id`.
+- Each turn opens the SQLite checkpointer and store, invokes the graph, and closes them, so a restarted app resumes the same `thread_id`. Both files stay under `data/state` unless `state_dir` is set.
 
 ## 9. Models and observability
 
@@ -130,7 +151,7 @@ For the recipe index, Pinecone was selected due to the familiarity with the tool
 |---|---|---|---|
 | orchestrator | `openai/gpt-4o-mini` | orchestrator agent | — |
 | search | `google/gemini-2.5-flash-lite` | search agent | `MODEL_SEARCH` |
-| judge | `google/gemini-3.1-flash-lite` | memory writer, LLM-as-judge | — |
+| judge | `google/gemini-3.1-flash-lite` | memory writer, card translation, evaluation judge | — |
 | image | `google/gemini-3.1-flash-lite-image` | Image generation API only (no chat) | — |
 | enrichment | `google/gemini-2.5-flash-lite` | offline batch | `MODEL_ENRICHMENT` |
 
@@ -142,10 +163,11 @@ All chat models go through `ChatOpenAI` pointed at `https://openrouter.ai/api/v1
 - Image costs are recorded as a separate `generate-image` generation, and only when a new image is produced.
 - API keys are masked before any payload is sent to Langfuse.
 
+## 10. Evaluation suite
 
+The suite checks that a later change still holds a multi-turn conversation. It calls `run_orchestrator_turn` directly, leaves prompts and search unchanged, and leaves Streamlit out of the run. The flow is the evaluation diagram in section 2.
 
+**Dataset.** `evals/datasets/conversations.jsonl` holds 20 cases. `smoke` is five: the Spanish course scenario (Italian low-carb dinner, then quicker, then compare time, compare carbs, then present), one English find, one refinement, one comparison, and one off-topic turn. `full` adds Portuguese, French, and Italian, fewer carbs, vegetarian, an allergy, an ingredient exclusion, a forced relaxation, two threads for the same user, and one case tagged `image`.
 
-
-
-
+**Run and judge.** Langfuse `dataset.run_experiment` uses `max_concurrency=1`. The first session uses the Langfuse session id as `thread_id`; a later session of the same case gets `{session_id}-thread-2` and the same `user_id`. A raised case counts as failed. Evaluators score the `play_case` transcript. One judge call per case (temperature 0) scores `relevance`, `coherence`, `faithfulness`, and `fluency` from 1 to 5. Faithfulness uses tool payloads only. The same model translates cards and writes memory, so treat the scores as a trend and hand-check smoke. Cost is filled from Langfuse after flush.
 
